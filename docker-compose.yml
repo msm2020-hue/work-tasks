@@ -1,0 +1,12 @@
+services:
+  tasks:
+    build: .
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    mem_limit: 150m
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
