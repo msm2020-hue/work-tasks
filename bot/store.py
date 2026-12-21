@@ -1,5 +1,6 @@
 """Task list kept in one JSON file: open tasks + a record of closed ones."""
 import json
+import re
 import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -9,6 +10,17 @@ TZ = ZoneInfo("Asia/Riyadh")
 
 def now():
     return datetime.now(TZ)
+
+
+def split_who(line):
+    """'Send report / Ahmed' or 'Send report @Ahmed' -> ('Send report', 'Ahmed')."""
+    if " / " in line:
+        text, _, who = line.rpartition(" / ")
+        return text.strip(), who.strip()
+    m = re.search(r"\s@(\S.*)$", line)
+    if m:
+        return line[: m.start()].strip(), m.group(1).strip()
+    return line, ""
 
 
 class Store:
@@ -41,13 +53,37 @@ class Store:
             line = line.strip().lstrip("-•*").strip()
             if not line:
                 continue
-            task = {"id": self.data["next_id"], "text": line, "added": now().isoformat(timespec="minutes")}
+            what, who = split_who(line)
+            if not what:
+                continue
+            task = {"id": self.data["next_id"], "text": what, "added": now().isoformat(timespec="minutes")}
+            if who:
+                task["who"] = who
             self.data["next_id"] += 1
             self.open.append(task)
             added.append(task)
         if added:
             self._save()
         return added
+
+    def set_who(self, tid, who):
+        """Set (or clear, with an empty name) who an open task is with."""
+        task = self.find(tid)
+        if task:
+            if who:
+                task["who"] = who
+            else:
+                task.pop("who", None)
+            self._save()
+        return task
+
+    def people(self):
+        """Names on open tasks, in the order they first appear."""
+        out = []
+        for t in self.open:
+            if t.get("who") and t["who"].casefold() not in [p.casefold() for p in out]:
+                out.append(t["who"])
+        return out
 
     def find(self, tid):
         return next((t for t in self.open if t["id"] == tid), None)

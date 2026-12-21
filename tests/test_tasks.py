@@ -94,3 +94,39 @@ def test_remind(tmp_path):
     s.add("Finish slides")
     asyncio.run(bot.remind(ctx))
     assert "No open tasks" in sent[0][1] and "Finish slides" in sent[1][1] and sent[1][0] == 42
+
+
+def test_with_whom(tmp_path):
+    from bot.store import split_who
+    assert split_who("Send report / Ahmed") == ("Send report", "Ahmed")
+    assert split_who("ارسال التقرير / أحمد علي") == ("ارسال التقرير", "أحمد علي")
+    assert split_who("Call @Sara") == ("Call", "Sara")
+    assert split_who("Fix 1/2 page") == ("Fix 1/2 page", "")
+    s = Store(str(tmp_path / "t.json"))
+    s.add("Send report / Ahmed\nMeeting @sara\nAlone task\nReview / ahmed")
+    assert [t.get("who") for t in s.open] == ["Ahmed", "sara", None, "ahmed"]
+    assert s.people() == ["Ahmed", "sara"]
+    text, kb = list_message(s, person="AHMED")
+    assert "Send report" in text and "Review" in text and "Meeting" not in text
+    assert "(Ahmed)" in kb.inline_keyboard[0][0].text
+    s.set_who(3, "Omar")
+    s.set_who(1, "")
+    assert s.find(3)["who"] == "Omar" and "who" not in s.find(1)
+    s.close(3)
+    assert "Omar" in record_message(s, None, "omar")[0]
+    assert "Nothing closed" in record_message(s, None, "Ahmed")[0]
+
+
+def test_commands_with_names(tmp_path):
+    s = Store(str(tmp_path / "t.json"))
+    s.add("A / Ahmed\nB / Sara")
+    bot = TaskBot(s, 42)
+    chat = FakeChat()
+    upd = SimpleNamespace(effective_chat=chat)
+    asyncio.run(bot.show(upd, SimpleNamespace(args=["sara"])))
+    asyncio.run(bot.set_who(upd, SimpleNamespace(args=["1", "Omar", "Ali"])))
+    s.close(1)
+    asyncio.run(bot.record(upd, SimpleNamespace(args=["Omar", "Ali"])))
+    asyncio.run(bot.record(upd, SimpleNamespace(args=["7"])))
+    assert "B" in chat.sent[0][0] and "A " not in chat.sent[0][0]
+    assert "Omar Ali" in chat.sent[1][0] and "Omar Ali" in chat.sent[2][0] and "A" in chat.sent[3][0]

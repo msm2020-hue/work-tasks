@@ -6,6 +6,9 @@ The owner is not a developer: one small step at a time, exact copy-paste command
 - Code: `bot/store.py` (data/tasks.json: open + closed record), `bot/main.py` (Telegram handlers + reminder).
 - Any text = new task (one per line). ✅ button or /done N closes (removed from list, kept in record, ↩️ Undo).
   /delete N = typed by mistake (not recorded). /list, /record [days|all] (default 30 days).
+- (2026-12-21) With whom: 'task / name' or 'task @name' at the end of a line -> task['who'] (👤 in list,
+  buttons, record, reminder). /who N name (no name = remove), /list name, /record name (all time), names match
+  ignoring case. ' / ' needs spaces so '1/2' stays text.
 - Reminder REMIND_HOUR:REMIND_MINUTE (11:00) Asia/Riyadh, Sunday-Thursday (PTB days 0-4, 0 = Sunday).
 - Only TELEGRAM_CHAT_ID can use it. Tests: `pytest` (no network).
 - Repo PUBLIC (code only, no tasks or keys): msm2020-hue/work-tasks, branch main.
