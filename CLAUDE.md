@@ -9,5 +9,5 @@ The owner is not a developer: one small step at a time, exact copy-paste command
 - Reminder REMIND_HOUR:REMIND_MINUTE (11:00) Asia/Riyadh, Sunday-Thursday (PTB days 0-4, 0 = Sunday).
 - Only TELEGRAM_CHAT_ID can use it. Tests: `pytest` (no network).
 - Repo PUBLIC (code only, no tasks or keys): msm2020-hue/work-tasks, branch main.
-- Planned home: AMS3 Droplet (crypto bot's server), folder /root/work-tasks, Docker, mem 150m, data/ owned by uid 1000.
+- Installed 2026-12-21 (works): AMS3 Droplet (crypto bot's server), folder /root/work-tasks, Docker, mem 150m, data/ owned by uid 1000.
   Update: `cd /root/work-tasks && git pull && docker compose up -d --build`.
