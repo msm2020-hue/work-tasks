@@ -1,0 +1,13 @@
+# Work tasks bot: project notes
+
+Small Telegram bot for the owner's WORK tasks (English or Arabic). Separate from crypto-agent and anime-shorts.
+The owner is not a developer: one small step at a time, exact copy-paste commands; never ask for keys in chat.
+
+- Code: `bot/store.py` (data/tasks.json: open + closed record), `bot/main.py` (Telegram handlers + reminder).
+- Any text = new task (one per line). ✅ button or /done N closes (removed from list, kept in record, ↩️ Undo).
+  /delete N = typed by mistake (not recorded). /list, /record [days|all] (default 30 days).
+- Reminder REMIND_HOUR:REMIND_MINUTE (11:00) Asia/Riyadh, Sunday-Thursday (PTB days 0-4, 0 = Sunday).
+- Only TELEGRAM_CHAT_ID can use it. Tests: `pytest` (no network).
+- Repo PUBLIC (code only, no tasks or keys): msm2020-hue/work-tasks, branch main.
+- Planned home: AMS3 Droplet (crypto bot's server), folder /root/work-tasks, Docker, mem 150m, data/ owned by uid 1000.
+  Update: `cd /root/work-tasks && git pull && docker compose up -d --build`.
