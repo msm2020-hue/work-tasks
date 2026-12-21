@@ -67,9 +67,29 @@ def btn(text, data):
     return InlineKeyboardButton(text, callback_data=data)
 
 
-def label(task):
-    name = f" ({task['who']})" if task.get("who") else ""
-    return f"✅ {task['id']}. {short(task['text'] + name)}"
+def one_row(task):
+    """Buttons for a message about one task."""
+    return [[btn("✅ Close", f"c:{task['id']}"), btn("✏️ Edit", f"m:{task['id']}")]]
+
+
+def line(task):
+    """'Send the report 👤 Ahmed' for messages about one task."""
+    return f"<b>{esc(task['text'])}</b>{who(task)}"
+
+
+def ordered(store):
+    """Open tasks in list order: grouped by person (oldest group first), tasks without a name last.
+    The position in this list (1, 2, 3...) is the number shown to the owner."""
+    groups = {}
+    for t in store.open:
+        groups.setdefault((t.get("who") or "").casefold(), []).append(t)
+    keys = [k for k in groups if k] + ([""] if "" in groups else [])
+    return [t for k in keys for t in groups[k]]
+
+
+def by_number(store, n):
+    tasks = ordered(store)
+    return tasks[n - 1] if 1 <= n <= len(tasks) else None
 
 
 def same(a, b):
@@ -78,23 +98,42 @@ def same(a, b):
 
 def age(task):
     d = (now().date() - datetime.fromisoformat(task["added"]).date()).days
-    return "" if d <= 0 else f"  <i>({d}d)</i>"
+    return "" if d <= 0 else f"  <i>· {d}d</i>"
 
 
-def list_message(store, title="📋 Open tasks", person=None):
-    tasks = [t for t in store.open if not person or same(t.get("who", ""), person)]
-    if not tasks:
-        return (f"✅ No open tasks with {esc(person)}." if person else "✅ No open tasks."), None
-    if person:
-        title += f" with {esc(person)}"
-    lines = [f"<b>{title} ({len(tasks)})</b>", ""]
-    lines += [f"<b>{t['id']}.</b> {esc(t['text'])}{who(t)}{age(t)}" for t in tasks]
-    return "\n".join(lines), ikb(task_rows(tasks))
+RULE = "━━━━━━━━━━━━━━"
+MORNING = "☀️ Good morning! Open tasks"
 
 
-def task_rows(tasks):
-    """One row per task: [✅ close] [✏️ change]."""
-    return [[btn(label(t), f"c:{t['id']}"), btn("✏️", f"m:{t['id']}")] for t in tasks[:90]]
+def list_message(store, title="📋 Open tasks", view="a"):
+    """Grouped list + small numbered buttons. view: 'a' all, 'p<n>' one person, 'n' no name."""
+    numbered = list(enumerate(ordered(store), 1))
+    person = store.person(int(view[1:])) if view.startswith("p") else None
+    if person is not None:
+        numbered = [(n, t) for n, t in numbered if same(t.get("who", ""), person)]
+        title += f" · {esc(person)}"
+    elif view == "n":
+        numbered = [(n, t) for n, t in numbered if not t.get("who")]
+        title += " · no name"
+    if not numbered:
+        return f"{title}\n\n✅ Nothing open.", None
+    lines, group = [f"<b>{title} · {len(numbered)}</b>", RULE], None
+    for n, t in numbered:
+        g = t.get("who") or ""
+        if g.casefold() != group:
+            if group is not None:
+                lines.append("")
+            group = g.casefold()
+            lines.append(f"👤 <b>{esc(g)}</b>" if g else "— <b>No name</b>")
+        lines.append(f"  {n}. {esc(t['text'])}{age(t)}")
+    lines.append(RULE)
+    lines.append("<i>✅ = close   ✏️ = person / delete</i>")
+    rows = []
+    for k in range(0, min(len(numbered), 90), 5):
+        part = numbered[k:k + 5]
+        rows.append([btn(f"✅ {n}", f"c:{t['id']}:{view}") for n, t in part])
+        rows.append([btn(f"✏️ {n}", f"m:{t['id']}") for n, t in part])
+    return "\n".join(lines), ikb(rows)
 
 
 def record_message(store, days, person=None):
@@ -172,8 +211,7 @@ class TaskBot:
             t = self.store.set_who(tid, msg)
             if t:
                 return await update.effective_chat.send_message(
-                    f"👤 {tid}. {esc(t['text'])} - with <b>{esc(msg)}</b>", parse_mode="HTML",
-                    reply_markup=ikb([[btn(label(t), f"c:{tid}"), btn("✏️", f"m:{tid}")]]))
+                    f"✔️ Saved: {line(t)}", parse_mode="HTML", reply_markup=ikb(one_row(t)))
         self.waiting_name = None
         await self.add(update, ctx)
 
@@ -184,22 +222,25 @@ class TaskBot:
         if len(added) == 1 and not added[0].get("who"):
             t = added[0]
             await update.effective_message.reply_text(
-                f"➕ Added <b>{t['id']}.</b> {esc(t['text'])}\n\nWith whom? 👇", parse_mode="HTML",
+                f"➕ Added: {line(t)}\n\nWith whom? 👇", parse_mode="HTML",
                 reply_markup=self.who_picker(t["id"]))
             return
-        names = "\n".join(f"<b>{t['id']}.</b> {esc(t['text'])}{who(t)}" for t in added)
-        text = f"➕ Added:\n{names}\n\nOpen tasks: {len(self.store.open)}\n<i>✏️ = set who it is with</i>"
-        await update.effective_message.reply_text(text, parse_mode="HTML", reply_markup=ikb(task_rows(added)))
+        if len(added) == 1:
+            t = added[0]
+            return await update.effective_message.reply_text(f"➕ Added: {line(t)}", parse_mode="HTML",
+                                                             reply_markup=ikb(one_row(t)))
+        await update.effective_message.reply_text(f"➕ Added {len(added)} tasks.")
+        await self.send_list(update.effective_chat)
 
-    async def send_list(self, chat, person=None):
-        text, kb = list_message(self.store, person=person)
+    async def send_list(self, chat, view="a"):
+        text, kb = list_message(self.store, view=view)
         await chat.send_message(text, parse_mode="HTML", reply_markup=kb)
 
     async def people_menu(self, chat):
         rows = self.people_rows("f")
         if not rows:
             return await chat.send_message("No names yet. Add a task and tap who it is with.")
-        await chat.send_message("👤 Whose tasks?", reply_markup=ikb(rows + [[btn("🚫 No name", "f:-")]]))
+        await chat.send_message("👤 Whose tasks?", reply_markup=ikb(rows + [[btn("— No name", "f:-")]]))
 
     async def record_menu(self, chat):
         rows = [[btn("7 days", "r:7"), btn("30 days", "r:30"), btn("All", "r:all")]]
@@ -211,22 +252,19 @@ class TaskBot:
             await chat.send_message(chunk, parse_mode="HTML")
 
     async def show(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-        person = " ".join(ctx.args or []).strip() or None
-        await self.send_list(update.effective_chat, person)
+        person = " ".join(ctx.args or []).strip()
+        await self.send_list(update.effective_chat, f"p{self.store.person_index(person)}" if person else "a")
 
     async def set_who(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         args = ctx.args or []
         if not args or not args[0].lstrip("#").isdigit():
             await update.effective_chat.send_message("Example: /who 3 Ahmed")
             return
-        tid, name = int(args[0].lstrip("#")), " ".join(args[1:]).strip()
-        t = self.store.set_who(tid, name)
-        if not t:
-            msg = f"❓ No open task {tid}"
-        elif name:
-            msg = f"👤 {tid}. {esc(t['text'])} - with <b>{esc(name)}</b>"
-        else:
-            msg = f"👤 {tid}. {esc(t['text'])} - name removed"
+        n, name = int(args[0].lstrip("#")), " ".join(args[1:]).strip()
+        t = by_number(self.store, n)
+        if t:
+            self.store.set_who(t["id"], name)
+        msg = f"❓ No task {n} in the list" if not t else f"✔️ Saved: {line(t)}"
         await update.effective_chat.send_message(msg, parse_mode="HTML")
 
     async def done(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -235,9 +273,12 @@ class TaskBot:
             await update.effective_chat.send_message("Which task? Example: /done 3")
             return
         lines = []
-        for i in ids:
-            t = self.store.close(i)
-            lines.append(f"✔️ Closed {i}. {esc(t['text'])}" if t else f"❓ No open task {i}")
+        found = [(i, by_number(self.store, i)) for i in ids]  # numbers as shown before closing
+        for i, t in found:
+            if t and self.store.close(t["id"]):
+                lines.append(f"✔️ Closed: {line(t)}")
+            else:
+                lines.append(f"❓ No task {i} in the list")
         await update.effective_chat.send_message("\n".join(lines) + f"\n\nOpen tasks: {len(self.store.open)}",
                                                  parse_mode="HTML")
 
@@ -254,9 +295,12 @@ class TaskBot:
             await update.effective_chat.send_message("Which task? Example: /delete 3")
             return
         lines = []
-        for i in ids:
-            t = self._delete(i)
-            lines.append(f"🗑 Deleted {i}. {esc(t['text'])} (not recorded)" if t else f"❓ No open task {i}")
+        found = [(i, by_number(self.store, i)) for i in ids]
+        for i, t in found:
+            if t and self._delete(t["id"]):
+                lines.append(f"🗑 Deleted: {line(t)} (not recorded)")
+            else:
+                lines.append(f"❓ No task {i} in the list")
         await update.effective_chat.send_message("\n".join(lines), parse_mode="HTML")
 
     async def record(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -287,14 +331,7 @@ class TaskBot:
             return await self.send_record(chat, None, self.store.person(int(arg)))
         if kind == "f":
             await q.answer()
-            if arg == "-":
-                tasks = [t for t in self.store.open if not t.get("who")]
-                if not tasks:
-                    return await chat.send_message("✅ No open tasks without a name.")
-                lines = ["<b>📋 Open tasks without a name</b>", ""]
-                lines += [f"<b>{t['id']}.</b> {esc(t['text'])}{age(t)}" for t in tasks]
-                return await chat.send_message("\n".join(lines), parse_mode="HTML", reply_markup=ikb(task_rows(tasks)))
-            return await self.send_list(chat, self.store.person(int(arg)))
+            return await self.send_list(chat, "n" if arg == "-" else f"p{int(arg)}")
         if not arg.isdigit():
             return await q.answer()
         tid = int(arg)
@@ -303,23 +340,22 @@ class TaskBot:
             if not t:
                 return await q.answer("Already closed")
             await q.answer("Closed ✔️")
-            await chat.send_message(
-                f"✔️ Closed {tid}. {esc(t['text'])}{who(t)}\nOpen tasks: {len(self.store.open)}", parse_mode="HTML",
-                reply_markup=ikb([[btn("↩️ Undo", f"u:{tid}")]]))
-            await self._refresh(q)
+            await chat.send_message(f"✔️ Closed: {line(t)}", parse_mode="HTML",
+                                    reply_markup=ikb([[btn("↩️ Undo", f"u:{tid}")]]))
+            await self._refresh(q, parts[2] if len(parts) > 2 else None)
         elif kind == "u":
             t = self.store.reopen(tid)
             await q.answer("Back on the list" if t else "Not found")
             if t:
-                await q.edit_message_text(f"↩️ Back on the list: {tid}. {esc(t['text'])}{who(t)}", parse_mode="HTML",
-                                          reply_markup=ikb([[btn(label(t), f"c:{tid}"), btn("✏️", f"m:{tid}")]]))
+                await q.edit_message_text(f"↩️ Back on the list: {line(t)}", parse_mode="HTML",
+                                          reply_markup=ikb(one_row(t)))
         elif kind == "m":
             t = self.store.find(tid)
             if not t:
                 return await q.answer("Already closed")
             await q.answer()
             await chat.send_message(
-                f"✏️ <b>{tid}.</b> {esc(t['text'])}{who(t)}\n\nWith whom? Or delete it 👇", parse_mode="HTML",
+                f"✏️ {line(t)}\n\nWith whom? Or delete it 👇", parse_mode="HTML",
                 reply_markup=ikb(self.people_rows(f"p:{tid}") +
                                  [[btn("✏️ New name", f"n:{tid}"), btn("🚫 No one", f"x:{tid}")],
                                   [btn("🗑 Delete (typed by mistake)", f"d:{tid}")]]))
@@ -329,47 +365,43 @@ class TaskBot:
             if not t:
                 return await q.answer("Already closed")
             await q.answer("Saved")
-            msg = f"👤 {tid}. {esc(t['text'])} - with <b>{esc(name)}</b>" if name else f"{tid}. {esc(t['text'])} - no name"
-            await q.edit_message_text(msg, parse_mode="HTML",
-                                      reply_markup=ikb([[btn(label(t), f"c:{tid}"), btn("✏️", f"m:{tid}")]]))
+            await q.edit_message_text(f"✔️ Saved: {line(t)}", parse_mode="HTML", reply_markup=ikb(one_row(t)))
         elif kind == "n":
-            if not self.store.find(tid):
+            t = self.store.find(tid)
+            if not t:
                 return await q.answer("Already closed")
             self.waiting_name = tid
             await q.answer()
-            await chat.send_message(f"✏️ Type the name for task {tid} and send it.")
+            await chat.send_message(f"✏️ Type the name for: {line(t)}", parse_mode="HTML")
         elif kind == "d":
             t = self.store.find(tid)
             if not t:
                 return await q.answer("Already closed")
             await q.answer()
-            await q.edit_message_text(f"🗑 Delete {tid}. {esc(t['text'])}? It will NOT go into the record.",
-                                      parse_mode="HTML",
+            await q.edit_message_text(f"🗑 Delete {line(t)}?\nIt will NOT go into the record.", parse_mode="HTML",
                                       reply_markup=ikb([[btn("🗑 Yes, delete", f"dd:{tid}"), btn("Keep it", f"k:{tid}")]]))
         elif kind == "dd":
             t = self._delete(tid)
             await q.answer("Deleted" if t else "Not found")
             if t:
-                await q.edit_message_text(f"🗑 Deleted {tid}. {esc(t['text'])} (not recorded)", parse_mode="HTML")
+                await q.edit_message_text(f"🗑 Deleted: {line(t)} (not recorded)", parse_mode="HTML")
         elif kind == "k":
             await q.answer("Kept")
             t = self.store.find(tid)
             if t:
-                await q.edit_message_text(f"<b>{tid}.</b> {esc(t['text'])}{who(t)}", parse_mode="HTML",
-                                          reply_markup=ikb([[btn(label(t), f"c:{tid}"), btn("✏️", f"m:{tid}")]]))
+                await q.edit_message_text(line(t), parse_mode="HTML", reply_markup=ikb(one_row(t)))
         else:
             await q.answer()
 
-    async def _refresh(self, q):
-        """Remove closed tasks' rows from the message that was tapped."""
-        kb = q.message.reply_markup
-        if not kb:
-            return
-        rows = [r for r in kb.inline_keyboard
-                if not (r[0].callback_data or "").startswith("c:")
-                or self.store.find(int(r[0].callback_data[2:]))]
+    async def _refresh(self, q, view):
+        """After a close: redraw the tapped list (numbers move up), or drop the buttons of a one-task message."""
         try:
-            await q.edit_message_reply_markup(InlineKeyboardMarkup(rows) if rows else None)
+            if view is None:
+                await q.edit_message_reply_markup(None)
+                return
+            title = MORNING if (q.message.text or "").startswith("☀️") else "📋 Open tasks"
+            text, kb = list_message(self.store, title=title, view=view)
+            await q.edit_message_text(text, parse_mode="HTML", reply_markup=kb)
         except Exception:  # message too old or unchanged: harmless
             pass
 
@@ -377,7 +409,7 @@ class TaskBot:
         if not self.store.open:
             await ctx.bot.send_message(self.chat_id, "☀️ Good morning! No open tasks today.")
             return
-        text, kb = list_message(self.store, title="☀️ Good morning! Open tasks")
+        text, kb = list_message(self.store, title=MORNING)
         await ctx.bot.send_message(self.chat_id, text, parse_mode="HTML", reply_markup=kb)
 
 

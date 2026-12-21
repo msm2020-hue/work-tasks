@@ -25,8 +25,8 @@ def test_messages(tmp_path):
     assert list_message(s)[1] is None
     s.add("a <b>\nb")
     text, kb = list_message(s)
-    assert "a &lt;b&gt;" in text and len(kb.inline_keyboard) == 2
-    assert kb.inline_keyboard[0][0].callback_data == "c:1"
+    assert "a &lt;b&gt;" in text and len(kb.inline_keyboard) == 2  # one ✅ row + one ✏️ row
+    assert kb.inline_keyboard[0][0].callback_data == "c:1:a"
     assert "Nothing closed" in record_message(s, 30)[0]
     s.close(1)
     assert "a &lt;b&gt;" in record_message(s, None)[0]
@@ -66,8 +66,8 @@ def test_button_close_and_undo(tmp_path):
     q = SimpleNamespace(data="c:1", message=msg, answer=answer,
                         edit_message_reply_markup=edit_markup, edit_message_text=edit_text)
     asyncio.run(bot.button(SimpleNamespace(callback_query=q), None))
-    assert [t["id"] for t in s.open] == [2] and "Closed 1" in chat.sent[0][0]
-    assert len(edits[0].inline_keyboard) == 1  # closed task's button removed
+    assert [t["id"] for t in s.open] == [2] and "Closed: <b>one</b>" in chat.sent[0][0]
+    assert edits[0] is None  # old-style button (no list view): buttons removed
     q.data = "u:1"
     asyncio.run(bot.button(SimpleNamespace(callback_query=q), None))
     assert [t["id"] for t in s.open] == [1, 2]
@@ -106,9 +106,9 @@ def test_with_whom(tmp_path):
     s.add("Send report / Ahmed\nMeeting @sara\nAlone task\nReview / ahmed")
     assert [t.get("who") for t in s.open] == ["Ahmed", "sara", None, "ahmed"]
     assert s.people() == ["Ahmed", "sara"]
-    text, kb = list_message(s, person="AHMED")
+    text, kb = list_message(s, view=f"p{s.person_index('AHMED')}")
     assert "Send report" in text and "Review" in text and "Meeting" not in text
-    assert "(Ahmed)" in kb.inline_keyboard[0][0].text
+    assert [b.text for b in kb.inline_keyboard[0]] == ["✅ 1", "✅ 2"]
     s.set_who(3, "Omar")
     s.set_who(1, "")
     assert s.find(3)["who"] == "Omar" and "who" not in s.find(1)
@@ -195,3 +195,31 @@ def test_buttons_flow(tmp_path):
     assert "Old task" in chat.sent[-1][0]
     tap(bot, "r:7", chat)
     assert "Old task" in chat.sent[-1][0]
+
+
+def test_numbers_start_at_one_and_group(tmp_path):
+    from bot.main import ordered
+    s = Store(str(tmp_path / "t.json"))
+    s.add("Old test")
+    s.close(1)                                       # ids keep growing, shown numbers do not
+    s.add("Report / Ahmed\nRoom\nSupplier / Sara\nContract / ahmed")
+    text, kb = list_message(s)
+    assert [t["text"] for t in ordered(s)] == ["Report", "Contract", "Supplier", "Room"]
+    assert "  1. Report" in text and "  4. Room" in text and "— <b>No name</b>" in text
+    assert text.index("Ahmed") < text.index("Sara") < text.index("No name")
+    assert [b.text for b in kb.inline_keyboard[0]] == ["✅ 1", "✅ 2", "✅ 3", "✅ 4"]
+    assert [b.text for b in kb.inline_keyboard[1]] == ["✏️ 1", "✏️ 2", "✏️ 3", "✏️ 4"]
+    bot, chat = TaskBot(s, 42), FakeChat()
+    upd = SimpleNamespace(effective_chat=chat)
+    asyncio.run(bot.done(upd, SimpleNamespace(args=["2", "4"])))  # numbers as shown
+    assert [t["text"] for t in ordered(s)] == ["Report", "Supplier"]
+    # tapping ✅ in a list redraws it with the numbers moved up
+    q = FakeQuery(kb.inline_keyboard[0][0].callback_data, chat)
+    q.message.text = text
+    asyncio.run(bot.button(SimpleNamespace(callback_query=q), None))
+    new_text = q.edits[-1][0]
+    assert "  1. Supplier" in new_text and "Report" not in new_text
+    for i in range(12):
+        s.add(f"t{i}")
+    _, kb = list_message(s)
+    assert len(kb.inline_keyboard) == 6 and len(kb.inline_keyboard[0]) == 5  # 13 tasks: rows of 5
