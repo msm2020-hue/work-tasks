@@ -30,6 +30,10 @@ class Store:
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 self.data.update(json.load(f))
+        self.data.setdefault("people", [])
+        for t in self.open + self.closed:  # names from before the people list existed
+            if t.get("who"):
+                self.person_index(t["who"], save=False)
 
     def _save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
@@ -59,6 +63,7 @@ class Store:
             task = {"id": self.data["next_id"], "text": what, "added": now().isoformat(timespec="minutes")}
             if who:
                 task["who"] = who
+                self.person_index(who, save=False)
             self.data["next_id"] += 1
             self.open.append(task)
             added.append(task)
@@ -72,10 +77,36 @@ class Store:
         if task:
             if who:
                 task["who"] = who
+                self.person_index(who, save=False)
             else:
                 task.pop("who", None)
             self._save()
         return task
+
+    def person_index(self, name, save=True):
+        """Stable number for a name (used inside buttons); new names are added."""
+        people = self.data["people"]
+        for i, p in enumerate(people):
+            if p.casefold() == name.strip().casefold():
+                return i
+        people.append(name.strip())
+        if save:
+            self._save()
+        return len(people) - 1
+
+    def person(self, idx):
+        people = self.data["people"]
+        return people[idx] if 0 <= idx < len(people) else None
+
+    def recent_people(self, limit=8):
+        """(number, name) of the people used most recently, newest first."""
+        seen, out = set(), []
+        for t in sorted(self.open + self.closed, key=lambda t: t["id"], reverse=True):
+            name = t.get("who")
+            if name and name.casefold() not in seen:
+                seen.add(name.casefold())
+                out.append((self.person_index(name, save=False), name))
+        return out[:limit]
 
     def people(self):
         """Names on open tasks, in the order they first appear."""

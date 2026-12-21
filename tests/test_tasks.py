@@ -130,3 +130,68 @@ def test_commands_with_names(tmp_path):
     asyncio.run(bot.record(upd, SimpleNamespace(args=["7"])))
     assert "B" in chat.sent[0][0] and "A " not in chat.sent[0][0]
     assert "Omar Ali" in chat.sent[1][0] and "Omar Ali" in chat.sent[2][0] and "A" in chat.sent[3][0]
+
+
+class FakeQuery:
+    def __init__(self, data, chat):
+        self.data, self.edits, self.answers = data, [], []
+        self.message = SimpleNamespace(chat=chat, reply_markup=None)
+
+    async def answer(self, *a, **k): self.answers.append(a)
+    async def edit_message_text(self, t, **k): self.edits.append((t, k))
+    async def edit_message_reply_markup(self, m): self.edits.append(m)
+
+
+def tap(bot, data, chat):
+    q = FakeQuery(data, chat)
+    asyncio.run(bot.button(SimpleNamespace(callback_query=q), None))
+    return q
+
+
+def typed(bot, text, chat):
+    msg = SimpleNamespace(text=text, reply_text=lambda t, **k: chat.send_message(t, **k))
+    asyncio.run(bot.text(SimpleNamespace(effective_message=msg, effective_chat=chat), None))
+
+
+def all_data(kb):
+    return [b.callback_data for row in kb.inline_keyboard for b in row]
+
+
+def test_buttons_flow(tmp_path):
+    from bot.main import B_PEOPLE, B_RECORD, B_TASKS, HELP
+    s = Store(str(tmp_path / "t.json"))
+    bot, chat = TaskBot(s, 42), FakeChat()
+    assert "{" not in HELP.format(hh=11, mm=0)
+    typed(bot, "Old task / Ahmed", chat)
+    typed(bot, "Send the report", chat)            # one task without a name -> who picker
+    text, kw = chat.sent[-1]
+    assert "With whom?" in text
+    data = all_data(kw["reply_markup"])
+    assert "p:2:0" in data and "n:2" in data and "x:2" in data
+    tap(bot, "p:2:0", chat)
+    assert s.find(2)["who"] == "Ahmed"
+    tap(bot, "n:2", chat)                          # new name: next typed text is the name
+    typed(bot, "سارة", chat)
+    assert s.find(2)["who"] == "سارة" and len(s.open) == 2
+    typed(bot, "Third", chat)
+    tap(bot, "x:3", chat)
+    assert "who" not in s.find(3)
+    q = tap(bot, "m:3", chat)                      # ✏️ menu has delete
+    assert "d:3" in all_data(chat.sent[-1][1]["reply_markup"])
+    tap(bot, "d:3", chat)
+    assert s.find(3)                               # asks first
+    tap(bot, "dd:3", chat)
+    assert not s.find(3) and all(t["id"] != 3 for t in s.closed)
+    # menu buttons are not added as tasks
+    n = len(s.open)
+    for b in (B_TASKS, B_PEOPLE, B_RECORD):
+        typed(bot, b, chat)
+    assert len(s.open) == n
+    assert all_data(chat.sent[-1][1]["reply_markup"])[:3] == ["r:7", "r:30", "r:all"]
+    tap(bot, "f:0", chat)
+    assert "Old task" in chat.sent[-1][0] and "Send the report" not in chat.sent[-1][0]
+    tap(bot, "c:1", chat)
+    tap(bot, "rp:0", chat)
+    assert "Old task" in chat.sent[-1][0]
+    tap(bot, "r:7", chat)
+    assert "Old task" in chat.sent[-1][0]
